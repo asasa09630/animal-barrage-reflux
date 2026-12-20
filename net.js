@@ -410,7 +410,97 @@ window.ABCloud = (function () {
     const r = window.prompt(msg, def);
     return r == null ? def : String(r);
   }
-  return { load, save, claim, profiles, dbDo, dbLast, suggest, chatStart, chatSend, chatPoll, copy, poll, ask };
+  // ── 下方打字框（像手機聊天 App，在畫面最下面，鍵盤跳出來會跟著往上）──
+  // askBar 打開；askPoll 拿結果：""＝還在打，"1"+文字＝送出，"0"＝取消
+  // iPhone 要「手指點下去的那一刻」叫出輸入框才會跳鍵盤，所以遊戲先用 armBar 登記「說話」按鈕的位置，
+  // 手指在那個位置放開時，這裡直接打開打字框（不用等遊戲下一格才處理）。
+  let bar = null, barRes = "", barOpen = false, zones = {};
+  function barPlace() {
+    if (!bar || !barOpen) return;
+    const vv = window.visualViewport;
+    const h = vv ? vv.height : window.innerHeight, top = vv ? vv.offsetTop : 0;
+    bar.style.top = Math.max(0, top + h - bar.offsetHeight) + "px";
+  }
+  function barClose(r) {
+    if (!barOpen) return;
+    barOpen = false;
+    barRes = r;
+    bar.style.display = "none";
+    try { bar.querySelector("input").blur(); } catch (e) {}
+    const cv = document.querySelector("canvas");
+    if (cv) try { cv.focus(); } catch (e) {}
+  }
+  function barMake() {
+    if (bar) return;
+    bar = document.createElement("div");
+    bar.style.cssText = "position:fixed;left:0;right:0;top:0;z-index:999;display:none;gap:6px;padding:6px 8px;"
+      + "background:rgba(16,23,43,0.97);border-top:2px solid #f2e3c6;box-sizing:border-box;align-items:center";
+    bar.innerHTML = '<input type="text" enterkeyhint="send" autocomplete="off" '
+      + 'style="flex:1;min-width:0;font-size:16px;padding:8px 10px;border-radius:6px;border:1px solid #8a7a8a;background:#fff;color:#222">'
+      + '<button data-k="s" style="font-size:16px;padding:8px 14px;border-radius:6px;border:0;background:#ffb02e;color:#222">送出</button>'
+      + '<button data-k="c" style="font-size:16px;padding:8px 12px;border-radius:6px;border:0;background:#555;color:#fff">取消</button>';
+    document.body.appendChild(bar);
+    const inp = bar.querySelector("input");
+    ["keydown", "keyup", "keypress"].forEach((t) => inp.addEventListener(t, (e) => {
+      e.stopPropagation();   // 打字時不要讓遊戲收到按鍵（不然 WASD 會走路）
+      if (t !== "keydown") return;
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); barClose("1" + inp.value); }
+      else if (e.key === "Escape") barClose("0");
+    }));
+    ["pointerdown", "pointerup", "touchstart", "touchend", "mousedown", "mouseup"].forEach((t) =>
+      bar.addEventListener(t, (e) => e.stopPropagation()));
+    bar.querySelector('[data-k="s"]').addEventListener("click", () => barClose("1" + inp.value));
+    bar.querySelector('[data-k="c"]').addEventListener("click", () => barClose("0"));
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", barPlace);
+      window.visualViewport.addEventListener("scroll", barPlace);
+    }
+    window.addEventListener("resize", barPlace);
+    // 點到登記過的「說話」按鈕 → 立刻打開（在手指放開的事件裡，iPhone 才會跳鍵盤）
+    const hit = (x, y) => {
+      if (barOpen) return;
+      const cv = document.querySelector("canvas");
+      if (!cv) return;
+      const rc = cv.getBoundingClientRect();
+      for (const k in zones) {
+        const z = zones[k];
+        const sc = rc.width / z.vw;
+        const zx = rc.left + z.x * sc, zy = rc.top + z.y * sc;
+        if (x >= zx && x <= zx + z.w * sc && y >= zy && y <= zy + z.h * sc) { askBar(z.ph, z.max); return; }
+      }
+    };
+    window.addEventListener("touchend", (e) => { const t = e.changedTouches && e.changedTouches[0]; if (t) hit(t.clientX, t.clientY); }, true);
+    window.addEventListener("mouseup", (e) => hit(e.clientX, e.clientY), true);
+  }
+  function askBar(ph, max) {
+    barMake();
+    if (barOpen) return;
+    const inp = bar.querySelector("input");
+    inp.placeholder = ph || "";
+    inp.maxLength = max || 60;
+    inp.value = "";
+    barRes = "";
+    barOpen = true;
+    bar.style.display = "flex";
+    barPlace();
+    try { inp.focus(); } catch (e) {}
+    setTimeout(barPlace, 250);
+    setTimeout(barPlace, 600);
+  }
+  function askPoll() {
+    const r = barRes;
+    barRes = "";
+    return r;
+  }
+  function barIsOpen() { return barOpen; }
+  // 登記按鈕位置（遊戲座標；vw＝遊戲畫面寬）。w<=0＝取消登記
+  function armBar(id, x, y, w, h, vw, ph, max) {
+    barMake();
+    if (w <= 0) delete zones[id];
+    else zones[id] = { x, y, w, h, vw, ph, max };
+  }
+  return { load, save, claim, profiles, dbDo, dbLast, suggest, chatStart, chatSend, chatPoll, copy, poll, ask,
+    askBar, askPoll, barIsOpen, armBar };
 })();
 
 // iPhone 轉橫向時，Safari 有時先送出 resize、畫面還沒轉完，遊戲就用錯的大小（上面變黑一條）。
