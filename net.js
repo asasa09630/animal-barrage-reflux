@@ -340,17 +340,35 @@ window.ABCloud = (function () {
       } catch (e) {}
     }).catch(() => { chatOn = false; });
   }
-  function chatSend(cfgJson, text, fc, name, tag) {
+  // ch：頻道（"chat"＝全服，"mchat"＝交易市場），兩個共用 chatt 的 3 秒限制
+  function chatSend(cfgJson, text, fc, name, tag, ch) {
+    ch = ch === "mchat" ? "mchat" : "chat";
     fb(cfgJson).then(async (f) => {
       const { getAuth } = await import("https://www.gstatic.com/firebasejs/" + FB_VER + "/firebase-auth.js");
       const uid = getAuth(f.d.app).currentUser.uid;
-      const key = f.db.push(f.db.ref(f.d, "chat")).key;
+      const key = f.db.push(f.db.ref(f.d, ch)).key;
       const ts = f.db.serverTimestamp();
       const up = {};
-      up["chat/" + key] = { t: String(text).slice(0, 60), n: String(name).slice(0, 24), fc: String(fc).slice(0, 12), u: uid, at: ts };
+      up[ch + "/" + key] = { t: String(text).slice(0, 60), n: String(name).slice(0, 24), fc: String(fc).slice(0, 12), u: uid, at: ts };
       up["chatt/" + uid] = ts;
       await f.db.update(f.db.ref(f.d), up);
       out.push({ k: "db", tag, ok: true, v: null, now: Date.now() });
+    }).catch((e) => out.push({ k: "db", tag, ok: false, now: Date.now(), err: String(e && e.message || e) }));
+  }
+  // 交易市場：讀最後 n 筆（照編號排）；clean＝順便刪掉超過 1 小時的舊市場聊天
+  function dbLast(cfgJson, path, n, tag, clean) {
+    fb(cfgJson).then(async (f) => {
+      const d = f.db, r = d.ref(f.d, path);
+      const v = (await d.get(d.query(r, d.orderByKey(), d.limitToLast(n)))).val();
+      out.push({ k: "db", tag, ok: true, v, now: Date.now() });
+      if (clean) {
+        try {
+          const old = await d.get(d.query(r, d.orderByKey(), d.endAt(ckey(Date.now() - 3700000)), d.limitToFirst(50)));
+          const up = {}; let k = 0;
+          old.forEach((c) => { up[c.key] = null; k++; });
+          if (k) await d.update(r, up);
+        } catch (e) {}
+      }
     }).catch((e) => out.push({ k: "db", tag, ok: false, now: Date.now(), err: String(e && e.message || e) }));
   }
   function chatPoll() {
@@ -392,7 +410,7 @@ window.ABCloud = (function () {
     const r = window.prompt(msg, def);
     return r == null ? def : String(r);
   }
-  return { load, save, claim, profiles, dbDo, suggest, chatStart, chatSend, chatPoll, copy, poll, ask };
+  return { load, save, claim, profiles, dbDo, dbLast, suggest, chatStart, chatSend, chatPoll, copy, poll, ask };
 })();
 
 // iPhone 轉橫向時，Safari 有時先送出 resize、畫面還沒轉完，遊戲就用錯的大小（上面變黑一條）。
