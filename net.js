@@ -304,6 +304,20 @@ window.ABCloud = (function () {
       out.push({ k: "db", tag, ok: true, v, now: Date.now() });
     }).catch((e) => out.push({ k: "db", tag, ok: false, now: Date.now(), err: String(e && e.message || e) }));
   }
+  // 兌換碼：網站上的 codes.json 只存碼的 SHA-256（看檔案猜不出碼）。找到就把那一筆和現在時間交給遊戲，領過沒有由遊戲判斷
+  function codeCheck(input, tag) {
+    const s = String(input).normalize("NFKC").replace(/\s+/g, "").toUpperCase();
+    (async () => {
+      const r = await fetch("codes.json?x=" + Date.now(), { cache: "no-store" });
+      if (!r.ok) throw new Error("codes " + r.status);
+      const now = Date.parse(r.headers.get("date") || "") || Date.now();
+      const list = (await r.json()).list || [];
+      const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ab-code|" + s));
+      const h = Array.from(new Uint8Array(d)).map((x) => x.toString(16).padStart(2, "0")).join("");
+      const e = list.find((x) => (x.h || []).includes(h));
+      out.push({ k: "db", tag, ok: true, v: e ? { id: e.id, t: e.t, till: e.till, g: e.g, now } : null, now: Date.now() });
+    })().catch((e) => out.push({ k: "db", tag, ok: false, now: Date.now(), err: String(e && e.message || e) }));
+  }
   // 建議箱：sugg/{uid}/{編號} = {t: 內容, fc, n, v: 版本, at: 時間}，同時寫 suggt/{uid} = 時間（規則用它擋 1 分鐘內再送）
   // 玩家不能讀建議箱；作者用 firebase CLI 讀
   function suggest(cfgJson, text, fc, name, ver, tag) {
@@ -499,7 +513,7 @@ window.ABCloud = (function () {
     if (w <= 0) delete zones[id];
     else zones[id] = { x, y, w, h, vw, ph, max };
   }
-  return { load, save, claim, profiles, dbDo, dbLast, suggest, chatStart, chatSend, chatPoll, copy, poll, ask,
+  return { load, save, claim, profiles, dbDo, dbLast, suggest, codeCheck, chatStart, chatSend, chatPoll, copy, poll, ask,
     askBar, askPoll, barIsOpen, armBar };
 })();
 
