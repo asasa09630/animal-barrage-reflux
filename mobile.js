@@ -38,6 +38,12 @@ window.ABFull = (function () {
         const l = document.createElement("link");
         l.rel = "manifest"; l.href = "manifest.json";
         document.head.appendChild(l);
+        // 有鏡頭挖孔的手機：沒寫 viewport-fit=cover 的話，全螢幕時瀏覽器會留一條黑邊、把畫面往旁邊推，另一邊就被切掉
+        const vp = document.querySelector('meta[name="viewport"]');
+        if (vp && !vp.content.includes("viewport-fit")) vp.content += ", viewport-fit=cover";
+        const st = document.createElement("style");
+        st.textContent = "#canvas{max-width:100%;max-height:100%}"; // 保險：遊戲畫面不會比螢幕還大
+        document.head.appendChild(st);
         window.addEventListener("touchend", enter, { capture: true, passive: true });
     }
     return { droid, isOn, set, full: () => droid && isFull() };
