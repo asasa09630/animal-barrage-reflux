@@ -73,9 +73,9 @@ window.ABOne = (function () {
 window.ABNet = (function () {
   let q = [];
   let me = null, room = null, mode = null, bc = null, fb = null, st = "idle";
-  // 公共野外（房號 PF 開頭）：房間一直開著，只收加入之後的訊息；自己送的訊息 20 秒後刪掉，房間才不會越塞越多
+  // 公共野外（房號 PF＝一般、PH＝月夜廢墟）：房間一直開著，只收加入之後的訊息；自己送的訊息 20 秒後刪掉，房間才不會越塞越多
   let mine_ev = [], clean_t = null;
-  const isPub = () => typeof room === "string" && room.startsWith("PF");
+  const isPub = () => typeof room === "string" && /^P[FH]\d\d$/.test(room);
   // 公共野外一起進洞開的臨時房間（C 開頭；好友房是 4 個數字）：用完就丟
   const isTmp = () => typeof room === "string" && /^C[A-Z0-9]{3}$/.test(room);
   let offset = 0; // 本機時鐘和伺服器的差（Firebase 提供），用來算訊息有多舊
@@ -333,6 +333,27 @@ window.ABCloud = (function () {
       out.push({ k: "db", tag, ok: true, v: null, now: Date.now() });
     }).catch((e) => out.push({ k: "db", tag, ok: false, now: Date.now(), err: String(e && e.message || e) }));
   }
+  // 刪除帳號：雲端存檔、公開資料、信箱、邀請、排行榜、市場…一次全刪（少一個不准就全部不動），再刪好友碼登記和匿名帳號
+  // paths：遊戲算好的路徑（排行榜、市場…）；信箱這類要先讀才知道有哪些
+  function wipe(cfgJson, code, fc, pathsJson, tag) {
+    fb(cfgJson).then(async (f) => {
+      const d = f.db, up = {};
+      for (const p of JSON.parse(pathsJson)) up[p] = null;
+      if (fc) for (const box of ["mail", "inv", "tinv"]) {
+        const v = (await d.get(d.ref(f.d, box + "/" + fc))).val();
+        for (const k of Object.keys(v || {})) up[box + "/" + fc + "/" + k] = null;
+      }
+      up["saves/" + code] = null;
+      await d.update(d.ref(f.d), up);
+      let own = true;
+      if (fc) try { await d.remove(d.ref(f.d, "owners/" + fc)); } catch (e) { own = false; }
+      try {
+        const authM = await import("https://www.gstatic.com/firebasejs/" + FB_VER + "/firebase-auth.js");
+        await authM.deleteUser(authM.getAuth(f.d.app).currentUser);
+      } catch (e) {}
+      out.push({ k: "db", tag, ok: true, v: own, now: Date.now() });
+    }).catch((e) => out.push({ k: "db", tag, ok: false, now: Date.now(), err: String(e && e.message || e) }));
+  }
   // 聊天（全服一個頻道）：chat/{編號} = {t: 內容, n: 名字, fc, u: uid, at}，只收最近 50 則。
   // chatt/{uid} 擋 3 秒一則；超過 1 小時的舊訊息誰都可以刪（每次開遊戲順手清一點）
   let chatQ = [], chatOn = false;
@@ -344,7 +365,7 @@ window.ABCloud = (function () {
     fb(cfgJson).then(async (f) => {
       const d = f.db, r = d.ref(f.d, "chat");
       const q = d.query(r, d.orderByKey(), d.limitToLast(50));
-      d.onChildAdded(q, (s) => { const v = s.val(); if (v && typeof v.t === "string") chatQ.push({ id: s.key, t: v.t, n: String(v.n || ""), fc: String(v.fc || ""), at: Number(v.at) || 0 }); });
+      d.onChildAdded(q, (s) => { const v = s.val(); if (v && typeof v.t === "string") chatQ.push({ id: s.key, t: v.t, n: String(v.n || ""), fc: String(v.fc || ""), u: String(v.u || ""), at: Number(v.at) || 0 }); });
       d.onChildRemoved(q, (s) => chatQ.push({ id: s.key, del: true }));
       try {
         const old = await d.get(d.query(r, d.orderByKey(), d.endAt(ckey(Date.now() - 3700000)), d.limitToFirst(50)));
@@ -514,7 +535,7 @@ window.ABCloud = (function () {
     if (w <= 0) delete zones[id];
     else zones[id] = { x, y, w, h, vw, ph, max };
   }
-  return { load, save, claim, profiles, dbDo, dbLast, suggest, codeCheck, chatStart, chatSend, chatPoll, copy, poll, ask,
+  return { load, save, claim, profiles, dbDo, dbLast, suggest, wipe, codeCheck, chatStart, chatSend, chatPoll, copy, poll, ask,
     askBar, askPoll, barIsOpen, armBar };
 })();
 
