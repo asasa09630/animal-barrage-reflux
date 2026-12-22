@@ -433,7 +433,8 @@ window.ABCloud = (function () {
     if (!bar || !barOpen) return;
     const vv = window.visualViewport;
     const h = vv ? vv.height : window.innerHeight, top = vv ? vv.offsetTop : 0;
-    bar.style.top = Math.max(0, top + h - bar.offsetHeight) + "px";
+    // 安卓全螢幕：鍵盤會直接蓋住下半部（不一定會通知網頁），打字框改放最上面才看得到
+    bar.style.top = (window.ABFull && ABFull.full() ? Math.max(0, top) : Math.max(0, top + h - bar.offsetHeight)) + "px";
   }
   function barClose(r) {
     if (!barOpen) return;
