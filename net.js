@@ -70,7 +70,7 @@ window.ABOne = (function () {
 // 動物彈幕 連線橋接（Godot 透過 JavaScriptBridge 呼叫 window.ABNet）
 // local：BroadcastChannel，同一個瀏覽器的分頁互連（測試用）
 // online：Firebase Realtime Database（狀態用 set 覆蓋，事件用 push）
-window.ABNet = (function () {
+const abNetMake = function () {
   let q = [];
   let me = null, room = null, mode = null, bc = null, fb = null, st = "idle";
   // 公共野外（房號 PF＝一般、PH＝月夜廢墟）：房間一直開著，只收加入之後的訊息；自己送的訊息 20 秒後刪掉，房間才不會越塞越多
@@ -229,13 +229,15 @@ window.ABNet = (function () {
   });
 
   return { start, setState, push, poll, leave, status, now, prune, sweepTmp };
-})();
+};
+window.ABNet = abNetMake();
+window.ABNetM = abNetMake();   // 市集專用的第二條連線：在家裡招待朋友時也能逛市集
 
 // 雲端存檔：saves/{存檔碼} = {rev: 第幾版, at: 時間, d: 存檔 JSON 字串}
 // 遊戲呼叫 load／save 後，用 poll() 拿結果（JSON 字串，沒有就空字串）
 window.ABCloud = (function () {
   const FB_VER = "13.4.0";
-  let fbp = null, out = [];
+  let fbp = null, out = [], off = 0, wat = {};
   function fb(cfgJson) {
     if (fbp) return fbp;
     fbp = (async () => {
@@ -248,7 +250,9 @@ window.ABCloud = (function () {
       const app = appM.getApps().find((a) => a.name === "abnet") || appM.initializeApp(cfg, "abnet");
       const auth = authM.getAuth(app);
       if (!auth.currentUser) await authM.signInAnonymously(auth);
-      return { db, d: db.getDatabase(app) };
+      const d = db.getDatabase(app);
+      try { db.onValue(db.ref(d, ".info/serverTimeOffset"), (x) => { off = x.val() || 0; }); } catch (e) {}
+      return { db, d };
     })();
     fbp.catch(() => { fbp = null; });
     return fbp;
@@ -304,6 +308,27 @@ window.ABCloud = (function () {
       out.push({ k: "db", tag, ok: true, v, now: Date.now() });
     }).catch((e) => out.push({ k: "db", tag, ok: false, now: Date.now(), err: String(e && e.message || e) }));
   }
+  // 一次寫好幾個路徑，少一個不准就全部不寫（市集買東西：標記賣掉＋付款單）
+  function multi(cfgJson, mapJson, tag) {
+    fb(cfgJson).then(async (f) => {
+      await f.db.update(f.db.ref(f.d), JSON.parse(mapJson));
+      out.push({ k: "db", tag, ok: true, v: null, now: Date.now() });
+    }).catch((e) => out.push({ k: "db", tag, ok: false, now: Date.now(), err: String(e && e.message || e) }));
+  }
+  // 一直盯著一個路徑，有變就把整份交給遊戲（網路上只傳有變的部分）；同一批只留最新一份
+  function watch(cfgJson, path, tag) {
+    unwatch(tag);
+    const w = wat[tag] = { stop: null };
+    fb(cfgJson).then((f) => {
+      if (wat[tag] !== w) return;
+      w.stop = f.db.onValue(f.db.ref(f.d, path), (x) => {
+        out = out.filter((o) => o.tag !== tag);
+        out.push({ k: "db", tag, ok: true, v: x.val(), now: Date.now() });
+      }, (e) => out.push({ k: "db", tag, ok: false, now: Date.now(), err: String(e && e.message || e) }));
+    }).catch((e) => out.push({ k: "db", tag, ok: false, now: Date.now(), err: String(e && e.message || e) }));
+  }
+  function unwatch(tag) { const w = wat[tag]; delete wat[tag]; if (w && w.stop) try { w.stop(); } catch (e) {} }
+  function srvNow() { return Date.now() + off; }
   // 兌換碼：網站上的 codes.json 只存碼的 SHA-256（看檔案猜不出碼）。找到就把那一筆和現在時間交給遊戲，領過沒有由遊戲判斷
   function codeCheck(input, tag) {
     const s = String(input).normalize("NFKC").replace(/\s+/g, "").toUpperCase();
@@ -339,7 +364,7 @@ window.ABCloud = (function () {
     fb(cfgJson).then(async (f) => {
       const d = f.db, up = {};
       for (const p of JSON.parse(pathsJson)) up[p] = null;
-      if (fc) for (const box of ["mail", "inv", "tinv"]) {
+      if (fc) for (const box of ["mail", "inv", "tinv", "spay"]) {
         const v = (await d.get(d.ref(f.d, box + "/" + fc))).val();
         for (const k of Object.keys(v || {})) up[box + "/" + fc + "/" + k] = null;
       }
@@ -535,7 +560,7 @@ window.ABCloud = (function () {
     if (w <= 0) delete zones[id];
     else zones[id] = { x, y, w, h, vw, ph, max };
   }
-  return { load, save, claim, profiles, dbDo, dbLast, suggest, wipe, codeCheck, chatStart, chatSend, chatPoll, copy, poll, ask,
+  return { load, save, claim, profiles, dbDo, dbLast, multi, watch, unwatch, srvNow, suggest, wipe, codeCheck, chatStart, chatSend, chatPoll, copy, poll, ask,
     askBar, askPoll, barIsOpen, armBar };
 })();
 
