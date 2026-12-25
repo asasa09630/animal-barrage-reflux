@@ -20,6 +20,19 @@
       sessionStorage.setItem("abBust", v);
       location.replace(location.pathname + "?v=" + v);
     },
+    // 遊戲自動更新：同一版只試一次（不會一直重新整理）；先確定連得上網站，免得斷線時變成空白頁。回傳有沒有開始
+    autoOk() { return !!window.ABVer.latest && sessionStorage.getItem("abAuto") !== window.ABVer.latest; },
+    auto() {
+      const v = window.ABVer.latest;
+      if (!window.ABVer.autoOk()) return false;
+      fetch("version.json?t=" + Date.now(), { cache: "no-store" }).then((r) => r.json()).then((j) => {
+        if (!j || !j.v) return;
+        window.ABVer.latest = String(j.v);
+        sessionStorage.setItem("abAuto", v);
+        window.ABVer.update();
+      }).catch(() => {});
+      return true;
+    },
   };
   window.ABVer.check();
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") window.ABVer.check(); });
