@@ -91,6 +91,9 @@ const abNetMake = function () {
   const isPub = () => typeof room === "string" && /^P[FH]\d\d$/.test(room);
   // 公共野外一起進洞開的臨時房間（C 開頭；好友房是 4 個數字）：用完就丟
   const isTmp = () => typeof room === "string" && /^C[A-Z0-9]{3}$/.test(room);
+  // 肉球村（VG01）：一直開著的房間，所有人都在同一間。full＝我最後送出的整份、seen＝每個人最後的時間、gen＝第幾次連線
+  const isVil = () => typeof room === "string" && /^VG\d\d$/.test(room);
+  let full = null, seen = {}, gen = 0;
   let offset = 0; // 本機時鐘和伺服器的差（Firebase 提供），用來算訊息有多舊
   const now = () => Date.now() + offset;
   // 每則事件帶 ts（送出時間），收到時算 age（毫秒），讓遊戲丟掉太舊的放招訊息
@@ -99,7 +102,7 @@ const abNetMake = function () {
 
   function start(m, r, id, cfgJson, host) {
     leave();
-    mode = m; room = r; me = id; q = [];
+    mode = m; room = r; me = id; q = []; full = null; seen = {};
     if (m === "local") {
       bc = new BroadcastChannel("abnet_" + r);
       bc.onmessage = (e) => { q.push(e.data); };
@@ -114,12 +117,14 @@ const abNetMake = function () {
 
   async function startFirebase(cfg, host) {
     if (!cfg.apiKey || !cfg.databaseURL) { st = "error:還沒設定 Firebase"; return; }
+    const vil = isVil(), my = gen;
     const base = "https://www.gstatic.com/firebasejs/" + FB_VER + "/";
     const appM = await import(base + "firebase-app.js");
     const authM = await import(base + "firebase-auth.js");
     const db = await import(base + "firebase-database.js");
     const app = appM.getApps().find((a) => a.name === "abnet") || appM.initializeApp(cfg, "abnet");
     try { await authM.signInAnonymously(authM.getAuth(app)); } catch (e) { console.warn("匿名登入失敗", e); }
+    if (vil && my !== gen) return;   // 還沒連好就離開村莊了
     const d = db.getDatabase(app);
     db.onValue(db.ref(d, ".info/serverTimeOffset"), (s) => { offset = s.val() || 0; });
     const path = "rooms/" + room;
@@ -131,9 +136,10 @@ const abNetMake = function () {
     const eq = isPub() ? db.query(eref, db.orderByKey(), db.startAt(db.push(eref).key)) : eref;
     db.onDisconnect(mine).remove();
     const unsub = [];
-    unsub.push(db.onChildAdded(sref, (s) => q.push({ k: "s", id: s.key, data: s.val() })));
-    unsub.push(db.onChildChanged(sref, (s) => q.push({ k: "s", id: s.key, data: s.val() })));
-    unsub.push(db.onChildRemoved(sref, (s) => q.push({ k: "s", id: s.key, data: null })));
+    const got = (s) => { const v = s.val(); if (isVil() && v) seen[s.key] = v._t || 0; q.push({ k: "s", id: s.key, data: v }); };
+    unsub.push(db.onChildAdded(sref, got));
+    unsub.push(db.onChildChanged(sref, got));
+    unsub.push(db.onChildRemoved(sref, (s) => { delete seen[s.key]; q.push({ k: "s", id: s.key, data: null }); }));
     unsub.push(db.onChildAdded(eq, (s) => {
       const v = s.val();
       if (v && v.from !== me) q.push({ k: "e", data: v });
@@ -148,14 +154,37 @@ const abNetMake = function () {
         }
       }, 5000);
     }
+    if (isVil()) {
+      // 斷線再連回來：伺服器已經把我刪掉了，補送整份，並重新登記「斷線就刪掉我」
+      unsub.push(db.onValue(db.ref(d, ".info/connected"), (s) => {
+        if (!s.val() || !full) return;
+        db.onDisconnect(mine).remove();
+        full._t = now(); db.set(mine, full);
+      }));
+      // 村莊一直都在：10 分鐘沒消息的（手機直接關掉留下來的）順手清掉
+      clean_t = setInterval(() => {
+        for (const id of Object.keys(seen)) if (id !== me && seen[id] < now() - 600000) { delete seen[id]; try { db.remove(db.ref(d, path + "/s/" + id)); } catch (e) {} }
+      }, 30000);
+    }
     st = "ok";
   }
 
   function setState(json) {
     let v; try { v = JSON.parse(json); } catch (e) { return; }
     v._t = now(); // 送出時間：太久沒更新的人（手機切到背景、斷線）可以當作不在
+    full = v;
     if (bc) bc.postMessage({ k: "s", id: me, data: v });
     else if (fb) fb.db.set(fb.mine, v);
+  }
+
+  // 只送有變的（村莊走路：位置），其他的雲端留著
+  function moveState(json) {
+    let v; try { v = JSON.parse(json); } catch (e) { return; }
+    if (!full) return;
+    v._t = now();
+    Object.assign(full, v);
+    if (bc) bc.postMessage({ k: "s", id: me, data: full });
+    else if (fb) fb.db.update(fb.mine, v);
   }
 
   function push(json) {
@@ -215,6 +244,7 @@ const abNetMake = function () {
   }
 
   function leave() {
+    gen++;
     if (clean_t) { clearInterval(clean_t); clean_t = null; }
     if (fb && mine_ev.length) { for (const m of mine_ev) { try { fb.db.remove(m.r); } catch (e) {} } }
     mine_ev = [];
@@ -241,9 +271,10 @@ const abNetMake = function () {
     if (bc) { try { bc.postMessage({ k: "s", id: me, data: null }); } catch (e) {} }
   });
 
-  return { start, setState, push, poll, leave, status, now, prune, sweepTmp };
+  return { start, setState, moveState, push, poll, leave, status, now, prune, sweepTmp };
 };
 window.ABNet = abNetMake();
+window.ABNetV = abNetMake();   // 肉球村：在家招待朋友、逛市集都不會搶到同一條
 window.ABNetM = abNetMake();   // 市集專用的第二條連線：在家裡招待朋友時也能逛市集
 
 // 雲端存檔：saves/{存檔碼} = {rev: 第幾版, at: 時間, d: 存檔 JSON 字串}
