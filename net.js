@@ -274,6 +274,47 @@ const abNetMake = function () {
   return { start, setState, moveState, push, poll, leave, status, now, prune, sweepTmp };
 };
 window.ABNet = abNetMake();
+// 連點程式、腳本的證據（scripts/fair.gd 每場開始、結束拿一次）：只算按的間隔、位置有沒有變、有沒有移動，**不記按了哪個鍵、打了什麼字**
+// n 按幾下、sm 跟上一下同一點、k 按鍵幾下、rg 最長連續幾下間隔都一樣、rm 那時候平均隔幾毫秒、un 網頁腳本送的假點擊、mv 手指或滑鼠移動、mk 方向鍵
+window.ABTap = (function () {
+  const zero = () => ({ n: 0, sm: 0, k: 0, rg: 0, rm: 0, un: 0, mv: 0, mk: 0 });
+  const MOVE = { KeyW: 1, KeyA: 1, KeyS: 1, KeyD: 1, ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1 };
+  let s = zero(), px = -99, py = -99, mx = -99, my = -99, mt = 0;
+  const qp = { w: "", n: 0, t: 0, m: 0 }, qk = { w: "", n: 0, t: 0, m: 0 };
+  // 同一個地方（或同一個鍵）連著按：每次間隔跟平均差不到 15 毫秒（或 3%）才算「一樣」
+  function beat(q, w, t) {
+    const d = t - q.t;
+    if (w === q.w && q.n > 0 && Math.abs(d - q.m) <= Math.max(15, q.m * 0.03)) { q.n++; q.m += (d - q.m) / q.n; }
+    else if (w === q.w) { q.n = 1; q.m = d; }
+    else { q.n = 0; q.m = 0; }
+    q.w = w; q.t = t;
+    if (q.n > s.rg) { s.rg = q.n; s.rm = Math.round(q.m); }
+  }
+  const typing = (e) => !!(e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName || ""));
+  const on = (k, f) => window.addEventListener(k, (e) => { try { if (!typing(e)) f(e); } catch (x) {} }, { capture: true, passive: true });
+  on("pointerdown", (e) => {
+    s.n++;
+    if (!e.isTrusted) s.un++;
+    const same = Math.abs(e.clientX - px) < 1 && Math.abs(e.clientY - py) < 1;
+    if (same) s.sm++;
+    px = e.clientX; py = e.clientY; mx = px; my = py;
+    beat(qp, same ? qp.w : px + "," + py, e.timeStamp);
+  });
+  const move = (x, y, t) => {
+    if (t - mt < 100 || Math.abs(x - mx) + Math.abs(y - my) < 4) return;
+    mt = t; mx = x; my = y; s.mv++;
+  };
+  on("pointermove", (e) => move(e.clientX, e.clientY, e.timeStamp));
+  on("touchmove", (e) => { const c = e.changedTouches[0]; if (c) move(c.clientX, c.clientY, e.timeStamp); });   // 有的手機滑動時不送 pointermove
+  on("keydown", (e) => {
+    if (e.repeat) return;
+    s.k++;
+    if (!e.isTrusted) s.un++;
+    if (MOVE[e.code]) s.mk++;
+    beat(qk, e.code, e.timeStamp);
+  });
+  return { take() { const r = JSON.stringify(s); s = zero(); return r; } };
+})();
 window.ABNetV = abNetMake();   // 肉球村：在家招待朋友、逛市集都不會搶到同一條
 window.ABNetM = abNetMake();   // 市集專用的第二條連線：在家裡招待朋友時也能逛市集
 
