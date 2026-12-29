@@ -342,20 +342,39 @@ window.ABCloud = (function () {
     fbp.catch(() => { fbp = null; });
     return fbp;
   }
-  // 讀：結果 {k:"load", tag, ok, rev, d}（雲端沒有這個存檔碼 → ok:true, rev:-1）
+  // 讀：結果 {k:"load", tag, ok, rev, by, at, d}（雲端沒有這個存檔碼 → ok:true, rev:-1）。by＝哪一台存的（舊版存的沒有）
   function load(cfgJson, code, tag) {
     fb(cfgJson).then(async (f) => {
       const snap = await f.db.get(f.db.ref(f.d, "saves/" + code));
       const v = snap.val();
-      out.push({ k: "load", tag, ok: true, rev: v ? v.rev : -1, d: v ? v.d : "" });
+      out.push({ k: "load", tag, ok: true, rev: v ? v.rev : -1, by: v && v.by || "", at: v && v.at || 0, d: v ? v.d : "" });
     }).catch((e) => out.push({ k: "load", tag, ok: false, err: String(e && e.message || e) }));
   }
-  function save(cfgJson, code, rev, data) {
-    fb(cfgJson).then(async (f) => {
-      await f.db.set(f.db.ref(f.d, "saves/" + code), { rev: rev, at: Date.now(), d: data });
-      out.push({ k: "save", ok: true, rev });
-    }).catch((e) => out.push({ k: "save", ok: false, rev, err: String(e && e.message || e) }));
+  // 只看雲端是第幾版、哪一台存的（不下載整份）
+  async function head(f, code) {
+    const g = (k) => f.db.get(f.db.ref(f.d, "saves/" + code + "/" + k));
+    const [r, b] = await Promise.all([g("rev"), g("by")]);
+    return { rev: r.val() == null ? -1 : r.val(), by: b.val() || "" };
   }
+  function peek(cfgJson, code) {
+    fb(cfgJson).then(async (f) => out.push({ k: "peek", ok: true, code, ...(await head(f, code)) }))
+      .catch((e) => out.push({ k: "peek", ok: false, code, err: String(e && e.message || e) }));
+  }
+  // 存：base＝這台知道的雲端版本、dev＝這台的編號。雲端比 base 新、又不是這台存的 → 別台玩過了，不蓋掉，回傳 clash
+  // 一次只存一份，照順序
+  let saving = Promise.resolve();
+  function save(cfgJson, code, rev, data, base, dev) {
+    saving = saving.then(() => fb(cfgJson)).then(async (f) => {
+      const h = await head(f, code);
+      if (h.rev > base && h.by !== dev) { out.push({ k: "save", ok: false, clash: true, code, rev }); return; }
+      await f.db.set(f.db.ref(f.d, "saves/" + code), { rev: rev, at: Date.now(), by: dev, d: data });
+      out.push({ k: "save", ok: true, code, rev });
+    }).catch((e) => out.push({ k: "save", ok: false, code, rev, err: String(e && e.message || e) }));
+  }
+  // 剛切回遊戲（手機從別的 app 回來）：回傳 true 一次
+  let back = false;
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") back = true; });
+  function cameBack() { const b = back; back = false; return b; }
   // 好友碼：owners/{好友碼} = {s: 存檔碼, uid}（不能讀，用來證明是本人）；profiles/{好友碼} = 公開資料
   // 先認領好友碼（第一次、或換手機後用同一組存檔碼），再寫公開資料。結果 {k:"claim", ok, fc}
   function claim(cfgJson, fc, secret, profileJson) {
@@ -645,7 +664,7 @@ window.ABCloud = (function () {
     if (w <= 0) delete zones[id];
     else zones[id] = { x, y, w, h, vw, ph, max };
   }
-  return { load, save, claim, profiles, dbDo, dbLast, multi, watch, unwatch, srvNow, suggest, wipe, codeCheck, chatStart, chatSend, chatPoll, copy, poll, ask,
+  return { load, save, peek, cameBack, claim, profiles, dbDo, dbLast, multi, watch, unwatch, srvNow, suggest, wipe, codeCheck, chatStart, chatSend, chatPoll, copy, poll, ask,
     askBar, askPoll, barIsOpen, armBar };
 })();
 
