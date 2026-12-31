@@ -42,6 +42,14 @@
 // 防多開：同一個瀏覽器只能有一個分頁在玩。用瀏覽器的鎖（Web Locks），分頁關掉或當掉時瀏覽器會自己放開。
 // 網頁先 ABOne.wait() 拿到鎖才開始載入遊戲；拿不到就蓋一層「已經在別的分頁開著」，可以按「改在這裡玩」搶過來，
 // 被搶的分頁會重新整理（重整後拿不到鎖，就變成蓋住的那頁）。不支援的舊瀏覽器不擋。
+// 網頁這邊自己的字（遊戲還沒開、輸入框）：照遊戲選的語言；還沒選過就看瀏覽器的語言
+window.ABL = function (zh, en, ja) {
+  let k = "";
+  try { k = localStorage.getItem("abLang") || ""; } catch (e) {}
+  if (!k) k = /[?&]bot=1/.test(location.search) || /^zh/i.test(navigator.language || "zh") ? "zh" : (/^ja/i.test(navigator.language) ? "ja" : "en");
+  return k === "en" ? en : (k === "ja" ? ja : zh);
+};
+
 window.ABOne = (function () {
   const NAME = "ab_reflux_game";
   let box = null;
@@ -59,8 +67,8 @@ window.ABOne = (function () {
       box = document.createElement("div");
       box.id = "ab-one";
       box.style.cssText = "position:fixed;inset:0;z-index:99;background:#121b30;color:#ffdf96;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font:600 20px system-ui;text-align:center;padding:20px";
-      box.innerHTML = '<div>遊戲已經在別的分頁開著了</div><div style="font-size:14px;color:#c8d0e0;font-weight:400">同一個瀏覽器一次只能開一個遊戲分頁</div>' +
-        '<button style="font:600 18px system-ui;padding:10px 28px;border-radius:10px;border:2px solid #ffdf96;background:#24365c;color:#ffdf96">改在這裡玩</button>';
+      box.innerHTML = '<div>' + ABL("遊戲已經在別的分頁開著了", "The game is already open in another tab", "ゲームは別のタブで開いています") + '</div><div style="font-size:14px;color:#c8d0e0;font-weight:400">' + ABL("同一個瀏覽器一次只能開一個遊戲分頁", "Only one game tab at a time in this browser", "このブラウザで開けるゲームのタブは1つだけです") + '</div>' +
+        '<button style="font:600 18px system-ui;padding:10px 28px;border-radius:10px;border:2px solid #ffdf96;background:#24365c;color:#ffdf96">' + ABL("改在這裡玩", "Play here", "ここで遊ぶ") + '</button>';
       box.querySelector("button").onclick = onTake;
       document.body.appendChild(box);
     };
@@ -559,10 +567,10 @@ window.ABCloud = (function () {
       if (ok) return true;
     } catch (e) {}
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).catch(() => window.prompt("長按下面的字複製", text));
+      navigator.clipboard.writeText(text).catch(() => window.prompt(ABL("長按下面的字複製", "Hold the text below to copy it", "下の文字を長押しでコピー"), text));
       return true;
     }
-    window.prompt("長按下面的字複製", text);
+    window.prompt(ABL("長按下面的字複製", "Hold the text below to copy it", "下の文字を長押しでコピー"), text);
     return false;
   }
   function poll() {
@@ -605,8 +613,8 @@ window.ABCloud = (function () {
       + "background:rgba(16,23,43,0.97);border-top:2px solid #f2e3c6;box-sizing:border-box;align-items:center";
     bar.innerHTML = '<input type="text" enterkeyhint="send" autocomplete="off" '
       + 'style="flex:1;min-width:0;font-size:16px;padding:8px 10px;border-radius:6px;border:1px solid #8a7a8a;background:#fff;color:#222">'
-      + '<button data-k="s" style="font-size:16px;padding:8px 14px;border-radius:6px;border:0;background:#ffb02e;color:#222">送出</button>'
-      + '<button data-k="c" style="font-size:16px;padding:8px 12px;border-radius:6px;border:0;background:#555;color:#fff">取消</button>';
+      + '<button data-k="s" style="font-size:16px;padding:8px 14px;border-radius:6px;border:0;background:#ffb02e;color:#222"></button>'
+      + '<button data-k="c" style="font-size:16px;padding:8px 12px;border-radius:6px;border:0;background:#555;color:#fff"></button>';
     document.body.appendChild(bar);
     const inp = bar.querySelector("input");
     ["keydown", "keyup", "keypress"].forEach((t) => inp.addEventListener(t, (e) => {
@@ -645,6 +653,8 @@ window.ABCloud = (function () {
     if (barOpen) return;
     const inp = bar.querySelector("input");
     inp.placeholder = ph || "";
+    bar.querySelector('[data-k="s"]').textContent = ABL("送出", "Send", "送信");
+    bar.querySelector('[data-k="c"]').textContent = ABL("取消", "Cancel", "取消");
     inp.maxLength = max || 60;
     inp.value = "";
     barRes = "";
