@@ -440,7 +440,7 @@ window.ABCloud = (function () {
       const r = await fetch("codes.json?x=" + Date.now(), { cache: "no-store" });
       if (!r.ok) throw new Error("codes " + r.status);
       const now = Date.parse(r.headers.get("date") || "") || Date.now();
-      const list = (await r.json()).list || [];
+      const j = await r.json(), list = (j.list || []).concat(j.list2 || []);   // list2＝送新東西的碼：舊版網頁不認得獎勵，看不到才不會領到空的
       const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ab-code|" + s));
       const h = Array.from(new Uint8Array(d)).map((x) => x.toString(16).padStart(2, "0")).join("");
       const e = list.find((x) => (x.h || []).includes(h));
