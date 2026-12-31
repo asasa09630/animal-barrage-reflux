@@ -472,6 +472,9 @@ window.ABCloud = (function () {
         const v = (await d.get(d.ref(f.d, box + "/" + fc))).val();
         for (const k of Object.keys(v || {})) up[box + "/" + fc + "/" + k] = null;
       }
+      if (fc) for (const box of ["pm", "pmr", "pmb"]) try {   // 私訊：讀不到就當作沒有
+        for (const k of Object.keys((await d.get(d.ref(f.d, box + "/" + fc))).val() || {})) up[box + "/" + fc + "/" + k] = null;
+      } catch (e) {}
       up["saves/" + code] = null;
       await d.update(d.ref(f.d), up);
       let own = true;
