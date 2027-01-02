@@ -8,7 +8,7 @@ window.fetch = async function (resource, options) {
     if (!compressed.ok) throw new Error(ABL("遊戲載入失敗，請重新整理頁面。", "The game did not load. Please reload the page.", "読み込みに失敗しました。ページを再読み込みしてください。"));
     if (!window.DecompressionStream) throw new Error(ABL("請使用新版 Safari 或 Chrome 開啟遊戲。", "Please use the latest Safari or Chrome.", "最新のSafariかChromeで開いてください。"));
     const bytes = compressed.body.pipeThrough(new DecompressionStream("gzip"));
-    return new Response(bytes, {headers: {"Content-Type":"application/wasm","Content-Length":"39514754"}});
+    return new Response(bytes, {headers: {"Content-Type":"application/wasm","Content-Length":"23517947"}});
 };
 
 
